@@ -364,6 +364,8 @@ def packet_callback(pkt) -> None:
 
     if src_ip == INVERTER_IP:
         if INV_MAC and src_mac != INV_MAC:
+            if TCP in pkt and int(pkt[TCP].dport) == TARGET_PORT and Raw in pkt:
+                log(f"[PI31 DIAG DROP UPLINK] src_mac={src_mac} expected={INV_MAC} bytes={len(bytes(pkt[Raw].load))} seq={int(pkt[TCP].seq)}", level="warning")
             return
 
         if UDP in pkt and int(pkt[UDP].dport) == 53:
@@ -418,6 +420,8 @@ def packet_callback(pkt) -> None:
 
     if dst_ip == INVERTER_IP:
         if RTR_MAC and src_mac != RTR_MAC:
+            if TCP in pkt and int(pkt[TCP].sport) == 1883 and Raw in pkt:
+                log(f"[PI31 DIAG DROP DOWNLINK] src_mac={src_mac} expected={RTR_MAC} bytes={len(bytes(pkt[Raw].load))}", level="warning")
             return
 
         is_cloud_packet = False
