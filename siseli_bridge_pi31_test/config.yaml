@@ -78,12 +78,13 @@ schema:
   MQTT_PORT: int
   MQTT_USER: str?
   MQTT_PASSWORD: password?
-
+  AUTO_INTERCEPT: bool
   TARGET_HOST: str
   TARGET_PORT: int
 
   INVERTER_IP: str
   ROUTER_IP: str
+  AUTO_INTERCEPT: bool
   ISOLATE_CLOUD: bool
   MODEM_REBOOT_ON_ISOLATE: bool
   MODEM_PASSWORD: password
