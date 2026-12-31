@@ -326,7 +326,7 @@ def publish_grouped_state(state_payload: Dict[str, object]) -> None:
     state_payload = dict(state_payload)
     for source, target in pi31_aliases.items():
         if source in state_payload:
-            state_payload[target] = state_payload[source]
+            state_payload[target] = state_payload[source]   
     grouped_state: Dict[str, Dict[str, object]] = {}
     for key, value in state_payload.items():
         # Never publish keys without a matching discovery config -- they would
