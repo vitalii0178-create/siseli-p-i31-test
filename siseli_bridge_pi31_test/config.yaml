@@ -1,6 +1,6 @@
 name: 'Siseli Bridge PI31 Test'
 description: 'Local bridge for Siseli-compatible inverters with MQTT discovery for Home Assistant.'
-version: "2.9.5-pi31-test.1"
+version: "2.9.5-pi31-test.2"
 slug: 'siseli_bridge_pi31_test'
 url: 'https://github.com/amorejon1995-hash/siseli-bridge-ha'
 init: false
