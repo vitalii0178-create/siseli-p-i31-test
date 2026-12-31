@@ -310,7 +310,7 @@ def publish_discovery() -> None:
 
 
 def publish_grouped_state(state_payload: Dict[str, object]) -> None:
-        pi31_aliases = {
+    "pi31_aliases = {
         "pi30_grid_v": "grid_v",
         "pi30_grid_hz": "grid_hz",
         "pi30_ac_out_v": "out_v",
