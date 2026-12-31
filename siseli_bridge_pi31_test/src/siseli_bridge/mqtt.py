@@ -310,7 +310,8 @@ def publish_discovery() -> None:
 
 
 def publish_grouped_state(state_payload: Dict[str, object]) -> None:
-    "pi31_aliases = {
+    # Map PI31/PI30 decoded measurements to existing Home Assistant sensors.
+    pi31_aliases = {
         "pi30_grid_v": "grid_v",
         "pi30_grid_hz": "grid_hz",
         "pi30_ac_out_v": "out_v",
@@ -326,7 +327,8 @@ def publish_grouped_state(state_payload: Dict[str, object]) -> None:
     state_payload = dict(state_payload)
     for source, target in pi31_aliases.items():
         if source in state_payload:
-            state_payload[target] = state_payload[source]   
+            state_payload[target] = state_payload[source]
+
     grouped_state: Dict[str, Dict[str, object]] = {}
     for key, value in state_payload.items():
         # Never publish keys without a matching discovery config -- they would
@@ -518,5 +520,4 @@ def start_mqtt() -> None:
         client.loop_start()
     except Exception as exc:
         log(f"[HA MQTT ERROR] {exc}", level="error")
-
 
