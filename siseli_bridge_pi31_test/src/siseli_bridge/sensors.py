@@ -39,6 +39,7 @@ SENSORS: Dict[str, Dict[str, object]] = {
     "c_generation_power_w": sensor("PV Panel Status - Calculated Generation Power", unit="W", device_class="power", state_class="measurement", icon="mdi:solar-power"),
     "pv_v": sensor("PV Panel Status - PV Voltage", unit="V", device_class="voltage", state_class="measurement", icon="mdi:solar-panel"),
     "pv_current_a": sensor("PV Panel Status - PV Current", unit="A", device_class="current", state_class="measurement", icon="mdi:current-dc"),
+    "pv_charge_w": sensor("PV Panel Status - PV Charging Power (PI31)", unit="W", device_class="power", state_class="measurement", icon="mdi:solar-power"),
     "pv_w": sensor("PV Panel Status - PV Power", unit="W", device_class="power", state_class="measurement", icon="mdi:solar-power"),
     "pv_temp": sensor("PV Panel Status - PV Temperature", unit="°C", device_class="temperature", state_class="measurement", icon="mdi:thermometer"),
     "controller_charging_current_a": sensor("PV Panel Status - Controller Charging Current", unit="A", device_class="current", state_class="measurement", icon="mdi:current-dc"),

@@ -408,7 +408,12 @@ _QPIRI_FIELDS = (
 
 # PI31: retain the confirmed live measurements. Later QPIGS positions (PV,
 # temperature, status) are intentionally withheld until a daylight capture.
-_PI31_QPIGS_FIELDS = tuple(field for field in _QPIGS_FIELDS if field.index <= 10)
+# PI31 daylight capture 2027-01-01: QPIGS token 13 = 229.8 V and
+# token 19 = 352 W while Sunhouse displayed approximately 365 W.
+# Publish solar charge watts separately from total panel generation.
+_PI31_CONFIRMED_INDICES = set(range(0, 11)) | {13, 19}
+_PI31_QPIGS_FIELDS = tuple(field for field in _QPIGS_FIELDS
+                          if field.index in _PI31_CONFIRMED_INDICES)
 
 # The captured PI31 QPIRI reply has the same first 15 positional fields as
 # standard QPIRI. Publish numeric battery/charging settings, but do not infer
