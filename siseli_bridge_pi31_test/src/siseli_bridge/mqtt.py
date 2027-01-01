@@ -320,6 +320,8 @@ def publish_grouped_state(state_payload: Dict[str, object]) -> None:
         "pi30_load_pct": "load_pct",
         "pi30_bat_v": "bat_v",
         "pi30_bat_cap": "bat_cap",
+        "pi30_pv1_v": "pv_v",
+        "pi30_pv1_charge_w": "pv_charge_w",
         "pi30_bat_discharge_current": "dischg_current",
         "pi30_firmware_version": "firmware_version",
     }
