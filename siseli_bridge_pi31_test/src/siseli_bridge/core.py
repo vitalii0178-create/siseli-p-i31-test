@@ -273,6 +273,107 @@ def get_local_ip():
         return None
 
 
+
+# Bounded TCP stream reconstruction for plain HTTP/1.x. The sniffer sees packets
+# before forwarding, so this observer MUST remain strictly read-only.
+_HTTP_DIAG_FLOWS = {}
+_HTTP_DIAG_MAX_FLOWS = 24
+_HTTP_DIAG_MAX_BYTES = 131072
+_HTTP_DIAG_TTL = 120.0
+
+
+def _observe_http_diag(pkt) -> None:
+    now = time.monotonic()
+    for key, flow in list(_HTTP_DIAG_FLOWS.items()):
+        if now - flow["last"] > _HTTP_DIAG_TTL:
+            _HTTP_DIAG_FLOWS.pop(key, None)
+    tcp = pkt[TCP]
+    key = (pkt[IP].src, int(tcp.sport), pkt[IP].dst, int(tcp.dport))
+    raw = bytes(pkt[Raw].load)
+    if not raw:
+        return
+    flow = _HTTP_DIAG_FLOWS.get(key)
+    if flow is None:
+        if len(_HTTP_DIAG_FLOWS) >= _HTTP_DIAG_MAX_FLOWS:
+            _HTTP_DIAG_FLOWS.pop(next(iter(_HTTP_DIAG_FLOWS)))
+        flow = {"last": now, "next": int(tcp.seq), "buf": bytearray()}
+        _HTTP_DIAG_FLOWS[key] = flow
+    flow["last"] = now
+    seq = int(tcp.seq)
+    if seq < flow["next"]:
+        overlap = flow["next"] - seq
+        if overlap >= len(raw):
+            return
+        raw = raw[overlap:]
+        seq = flow["next"]
+    if seq != flow["next"]:
+        _HTTP_DIAG_FLOWS.pop(key, None)
+        return
+    flow["buf"].extend(raw)
+    flow["next"] += len(raw)
+    buf = flow["buf"]
+    if len(buf) > _HTTP_DIAG_MAX_BYTES:
+        log("[HTTP DIAG] stream_limit_reached")
+        _HTTP_DIAG_FLOWS.pop(key, None)
+        return
+    while True:
+        sep = buf.find(b"\r\n\r\n")
+        if sep < 0:
+            return
+        if sep > 8192:
+            _HTTP_DIAG_FLOWS.pop(key, None)
+            return
+        header = bytes(buf[:sep]).decode("latin-1", "replace")
+        lines = header.split("\r\n")
+        first = lines[0]
+        length = None
+        chunked = False
+        for line in lines[1:]:
+            name, _, value = line.partition(":")
+            if name.lower() == "content-length":
+                try:
+                    length = int(value.strip())
+                except ValueError:
+                    pass
+            if name.lower() == "transfer-encoding" and "chunked" in value.lower():
+                chunked = True
+        if chunked or length is None or length < 0 or length > 65536:
+            log(f"[HTTP DIAG] header_only direction={'out' if pkt[IP].src == INVERTER_IP else 'in'} body_framing=unknown")
+            _HTTP_DIAG_FLOWS.pop(key, None)
+            return
+        total = sep + 4 + length
+        if len(buf) < total:
+            return
+        body = bytes(buf[sep + 4:total])
+        del buf[:total]
+        direction = "out" if pkt[IP].src == INVERTER_IP else "in"
+        peer = pkt[IP].dst if direction == "out" else pkt[IP].src
+        # Only show the path, never query parameters (they may contain tokens).
+        parts = first.split(" ")
+        if direction == "out" and len(parts) >= 2:
+            method = parts[0] if parts[0] in ("GET", "POST", "PUT", "HEAD", "DELETE") else "OTHER"
+            path = parts[1].split("?", 1)[0]
+            if not path.startswith("/") or len(path) > 128:
+                path = "[hidden]"
+            label = f"method={method} path={path}"
+        else:
+            status = parts[1] if len(parts) >= 2 and parts[0].startswith("HTTP/") and parts[1].isdigit() else "unknown"
+            label = f"status={status}"
+        cmdout = "unknown"
+        if body:
+            try:
+                obj = json.loads(body.decode("utf-8"))
+                if isinstance(obj, dict):
+                    value = obj.get("cmdOut")
+                    cmdout = "yes" if isinstance(value, str) and bool(value) else "no"
+            except (ValueError, UnicodeDecodeError):
+                pass
+        log(f"[HTTP DIAG] direction={direction} peer={peer} {label} body_bytes={length} cmdOut={cmdout}")
+        if not buf:
+            _HTTP_DIAG_FLOWS.pop(key, None)
+            return
+
+
 def packet_callback(pkt) -> None:
     global INV_MAC, RTR_MAC, LAST_PACKET_TS, INVERTER_IP
 
@@ -344,23 +445,16 @@ def packet_callback(pkt) -> None:
             proto = "OTHER"
         log(f"[X-RAY] {src_ip} ({src_mac}) -> {dst_ip} [{proto}]")
 
-    # The inverter also talks HTTP to a second cloud host (8.212.16.60:80)
-    # that we have never decoded -- the config-write commands (Input Range,
-    # Input Frequency Range, etc.) are suspected to live here rather than in
-    # the MQTT dev_rpc channel. Dump any payload seen on this host so we can
-    # correlate it with a command submitted from the web UI.
-    HTTP_API_HOST = "8.212.16.60"
-    if TCP in pkt and Raw in pkt and (src_ip == HTTP_API_HOST or dst_ip == HTTP_API_HOST):
-        raw = bytes(pkt[Raw].load)
-        direction = f"{src_ip}:{pkt[TCP].sport} -> {dst_ip}:{pkt[TCP].dport}"
+    # Read-only HTTP diagnostics. Never log credentials, headers or raw bodies.
+    # This does not modify forwarding, DNS, MQTT or inverter settings.
+    if TCP in pkt and Raw in pkt and (
+        (src_ip == INVERTER_IP and int(pkt[TCP].dport) == 80)
+        or (dst_ip == INVERTER_IP and int(pkt[TCP].sport) == 80)
+    ):
         try:
-            text = raw.decode("utf-8", errors="replace")
-        except Exception:
-            text = repr(raw)
-        log(
-            f"[HTTP CAPTURE] {direction} len={len(raw)} hex={raw.hex()} text={text!r}",
-            level="info",
-        )
+            _observe_http_diag(pkt)
+        except Exception as exc:
+            log(f"[HTTP DIAG] parse_error={type(exc).__name__}", level="warning")
 
     if src_ip == INVERTER_IP:
         if INV_MAC and src_mac != INV_MAC:
