@@ -331,6 +331,14 @@ def publish_grouped_state(state_payload: Dict[str, object]) -> None:
         if source in state_payload:
             state_payload[target] = state_payload[source]
 
+    # Sunhouse reports PI31 pi30_pv1_charge_w as panel generation power.
+    # Keep the existing pv_charge_w sensor for compatibility and expose
+    # the same reading in the Generation Power and PV Power entities.
+    pi31_pv_power = state_payload.get("pi30_pv1_charge_w")
+    if pi31_pv_power is not None:
+        state_payload["generation_power_w"] = pi31_pv_power
+        state_payload["pv_w"] = pi31_pv_power
+
     grouped_state: Dict[str, Dict[str, object]] = {}
     for key, value in state_payload.items():
         # Never publish keys without a matching discovery config -- they would
