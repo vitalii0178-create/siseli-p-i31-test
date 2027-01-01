@@ -33,6 +33,11 @@ ENABLE_HTTP_REPORT_PERIOD = os.getenv("ENABLE_HTTP_REPORT_PERIOD", "true").strip
 HTTP_REPORT_PERIOD_SEC = int(os.getenv("HTTP_REPORT_PERIOD_SEC", "60"))
 
 AUTO_INTERCEPT = os.getenv("AUTO_INTERCEPT", "true").strip().lower() in {"1", "true", "yes", "on"}
+# Preserve non-MQTT traffic (HTTP, DNS, NTP) while ARP interception is active.
+FORWARD_ALL_INVERTER_TRAFFIC = os.getenv(
+    "FORWARD_ALL_INVERTER_TRAFFIC", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+
 INVERTER_MAC_CFG = os.getenv("INVERTER_MAC", "").strip().lower() or None
 ROUTER_MAC_CFG = os.getenv("ROUTER_MAC", "").strip().lower() or None
 ISOLATE_CLOUD = os.getenv("ISOLATE_CLOUD", "true").strip().lower() in {"1", "true", "yes", "on"}
