@@ -167,6 +167,66 @@ def _rpc_diag(direction: str, topic: Optional[str], payload: Optional[bytes]) ->
            device_reply_count=_RPC_DIAG_COUNTS["device_reply"])
 
 
+# Passive CONNECT metadata only. Never print client ID, username, password or their bytes.
+def _connect_metadata(packet: bytes) -> None:
+    try:
+        if not packet or (packet[0] >> 4) != 1:
+            return
+        pos = 1
+        multiplier = 1
+        remaining = 0
+        for _ in range(4):
+            b = packet[pos]
+            pos += 1
+            remaining += (b & 127) * multiplier
+            if not (b & 128):
+                break
+            multiplier *= 128
+        else:
+            raise ValueError("invalid remaining length")
+        end = pos + remaining
+        if end > len(packet):
+            raise ValueError("incomplete CONNECT")
+        def field():
+            nonlocal pos
+            if pos + 2 > end:
+                raise ValueError("truncated length")
+            size = int.from_bytes(packet[pos:pos+2], "big")
+            pos += 2
+            if pos + size > end:
+                raise ValueError("truncated field")
+            value = packet[pos:pos+size]
+            pos += size
+            return value
+        proto = field()
+        if pos + 4 > end:
+            raise ValueError("truncated header")
+        level, flags = packet[pos], packet[pos+1]
+        keepalive = int.from_bytes(packet[pos+2:pos+4], "big")
+        pos += 4
+        # MQTT v5 has a properties section. Avoid parsing payload under an unknown format.
+        if level != 4:
+            log_kv("[CONNECT DIAG]", mqtt_level=level, protocol=proto.decode("ascii", "replace"),
+                   supported_parser=False, credentials_redacted=True)
+            return
+        cid_len = len(field())
+        will = bool(flags & 0x04)
+        if will:
+            field()  # will topic; discard
+            field()  # will payload; discard
+        username_len = len(field()) if (flags & 0x80) else None
+        password_len = len(field()) if (flags & 0x40) else None
+        log_kv("[CONNECT DIAG]", mqtt_level=level,
+               protocol=proto.decode("ascii", "replace"),
+               clean_session=bool(flags & 0x02), keepalive_sec=keepalive,
+               username_present=bool(flags & 0x80), password_present=bool(flags & 0x40),
+               client_id_length=cid_len, username_length=username_len,
+               password_length=password_len, will_present=will,
+               parsed_all=(pos == end), credentials_redacted=True)
+    except (ValueError, IndexError, TypeError) as exc:
+        log_kv("[CONNECT DIAG]", parse_error=str(exc), credentials_redacted=True)
+
+
 def handle_inverter_tcp_packet(pkt) -> None:
     if Raw not in pkt:
         return
@@ -191,6 +251,9 @@ def handle_inverter_tcp_packet(pkt) -> None:
                 f"{pkt[IP].dst}:{int(pkt[TCP].dport)} type={ptype} len={len(packet)} "
                 f"first16={packet[:16].hex()}"
             )
+
+        if ((packet[0] >> 4) & 0x0F) == 1:
+            _connect_metadata(packet)
 
         if ((packet[0] >> 4) & 0x0F) == 3:
             topic, publish_payload = extract_publish_payload(packet)
