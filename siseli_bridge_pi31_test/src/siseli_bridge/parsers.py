@@ -148,27 +148,52 @@ def validate_publish_packet(packet: bytes) -> bool:
 
 
 def validate_generic_mqtt_packet(packet: bytes) -> bool:
-    if not packet:
+    """Validate MQTT 3.1/3.1.1 framing, especially fixed-header flags/lengths.
+
+    The sniffer can attach mid-stream. Without these checks arbitrary JSON bytes
+    can masquerade as PUBACK/PUBREC/PUBREL during stream resynchronisation.
+    """
+    if len(packet) < 2:
         return False
 
-    packet_type = (packet[0] >> 4) & 0x0F
+    first = packet[0]
+    packet_type = (first >> 4) & 0x0F
+    flags = first & 0x0F
     if packet_type < 1 or packet_type > 14:
         return False
 
     if packet_type == 3:
+        if ((flags >> 1) & 0x03) == 3:  # Reserved QoS value
+            return False
         return validate_publish_packet(packet)
 
-    remaining_len, pos = decode_remaining_length(packet, 1)
+    # All non-PUBLISH control packets use flags 0, except PUBREL,
+    # SUBSCRIBE and UNSUBSCRIBE, whose required flags are 0b0010.
+    required_flags = 2 if packet_type in (6, 8, 10) else 0
+    if flags != required_flags:
+        return False
+
+    try:
+        remaining_len, pos = decode_remaining_length(packet, 1)
+    except ValueError:
+        return False
     if remaining_len is None or pos is None:
         return False
-
-    if len(packet) != pos + remaining_len:
+    if len(packet) != pos + remaining_len or len(packet) > MAX_MQTT_PACKET:
         return False
 
-    if len(packet) > MAX_MQTT_PACKET:
-        return False
-
-    return True
+    # The following packet types have exactly two-byte packet identifiers.
+    if packet_type in (4, 5, 6, 7, 9, 11):
+        return remaining_len == 2
+    # Keepalive, disconnect and connection acknowledgement are fixed-size.
+    if packet_type in (12, 13, 14):
+        return remaining_len == 0
+    if packet_type == 2:
+        return remaining_len == 2 and packet[pos] in (0, 1) and packet[pos + 1] <= 5
+    # CONNECT and subscribe/unsubscribe require more than an empty body.
+    if packet_type in (1, 8, 10):
+        return remaining_len >= 4
+    return False
 
 
 def extract_mqtt_packets_from_stream(stream: bytearray) -> List[bytes]:
@@ -300,8 +325,15 @@ def append_stream_data(flow_key: Tuple[str, int, str, int], seq: int, payload: b
         # TCP segment starts with one or more complete valid MQTT packets,
         # it is safe to resynchronise immediately at the new boundary.
         standalone_stream = bytearray(payload)
+        # Resynchronise only if the segment itself begins with a valid
+        # complete MQTT packet. Do not scan into arbitrary JSON data.
         standalone_packets = extract_mqtt_packets_from_stream(standalone_stream)
-        if standalone_packets:
+        starts_at_boundary = (
+            len(payload) >= 2
+            and bool(standalone_packets)
+            and payload.startswith(standalone_packets[0])
+        )
+        if starts_at_boundary:
             if LOG_STREAM_EVENTS:
                 log_kv(
                     "[STREAM RESYNC]",
