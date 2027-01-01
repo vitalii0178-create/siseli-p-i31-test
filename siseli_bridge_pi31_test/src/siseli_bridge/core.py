@@ -122,6 +122,51 @@ class ArpSpoofer:
 arp_spoofer = ArpSpoofer()
 
 
+# Passive RPC diagnostics: do not transmit requests or change forwarding.
+_RPC_DIAG_COUNTS = {"cloud_rpc": 0, "device_reply": 0}
+
+
+def _rpc_diag(direction: str, topic: Optional[str], payload: Optional[bytes]) -> None:
+    if not topic:
+        return
+    interesting = ("dev_rpc" in topic or "dev_service" in topic or
+                   "dev_event" in topic or "dev_prop_post_reply" in topic)
+    if not interesting:
+        return
+    raw = (payload or b"").lstrip(b"\x00")
+    obj = None
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        pass
+    body = obj.get("b") if isinstance(obj, dict) else None
+    ci = body.get("ci") if isinstance(body, dict) else None
+    ct = body.get("ct") if isinstance(body, dict) else None
+    command_kind = "none"
+    if isinstance(ci, str):
+        try:
+            decoded = base64.b64decode(ci, validate=False)
+            command_kind = "CMSG" if decoded.startswith(b"CMSG") else "other_ci"
+        except (ValueError, binascii.Error):
+            command_kind = "invalid_ci"
+    elif isinstance(ct, list):
+        command_kind = "batch_ct"
+    elif isinstance(body, dict):
+        command_kind = "other_body"
+    if direction == "cloud" and "dev_rpc" in topic:
+        _RPC_DIAG_COUNTS["cloud_rpc"] += 1
+    if direction == "inverter" and ("reply" in topic or "dev_rpc" in topic):
+        _RPC_DIAG_COUNTS["device_reply"] += 1
+    log_kv("[RPC DIAG]", direction=direction, topic=topic,
+           bytes=len(payload or b""), command_kind=command_kind,
+           batch_count=len(ct) if isinstance(ct, list) else 0,
+           message_c=obj.get("c") if isinstance(obj, dict) else None,
+           message_i=obj.get("i") if isinstance(obj, dict) else None,
+           error=obj.get("e") if isinstance(obj, dict) else None,
+           cloud_rpc_count=_RPC_DIAG_COUNTS["cloud_rpc"],
+           device_reply_count=_RPC_DIAG_COUNTS["device_reply"])
+
+
 def handle_inverter_tcp_packet(pkt) -> None:
     if Raw not in pkt:
         return
@@ -156,7 +201,8 @@ def handle_inverter_tcp_packet(pkt) -> None:
                     log_kv("[MQTT TOPIC]", topic=topic, seen_count=count, payload_len=len(publish_payload or b""))
             if LOG_VERBOSE and topic is not None:
                 log(f"[MQTT PUBLISH] topic={topic} payload_len={len(publish_payload or b'')}")
-            if publish_payload and LOG_MQTT_PAYLOAD_PREVIEW:
+            _rpc_diag("inverter", topic, publish_payload)
+            if publish_payload and LOG_MQTT_PAYLOAD_PREVIEW and not (topic and "dev_rpc" in topic):
                 log_payload_preview("[MQTT PAYLOAD]", publish_payload, topic=topic)
             if publish_payload:
                 parsed_ok = SolarParser.parse_payload(publish_payload, source_topic=topic)
@@ -192,8 +238,10 @@ def handle_cloud_to_inverter_packet(pkt) -> None:
             topic, publish_payload = extract_publish_payload(packet)
             if topic is not None:
                 log_kv("[DOWNLINK MQTT TOPIC]", topic=topic, payload_len=len(publish_payload or b""))
+            _rpc_diag("cloud", topic, publish_payload)
             if publish_payload:
-                log_payload_preview("[DOWNLINK MQTT PAYLOAD]", publish_payload, topic=topic)
+                if not (topic and "dev_rpc" in topic):
+                    log_payload_preview("[DOWNLINK MQTT PAYLOAD]", publish_payload, topic=topic)
                 _save_rpc_template(topic, publish_payload)
 
 
