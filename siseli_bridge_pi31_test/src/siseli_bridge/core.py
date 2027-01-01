@@ -24,7 +24,12 @@ from scapy.all import (  # type: ignore
 
 from .config import *
 from .loggers import log, log_kv, log_payload_preview
-from .sensors import SENSORS, UNDECODED_SENSOR_KEYS
+from .sensors import SENSORS
+try:
+    from .sensors import UNDECODED_SENSOR_KEYS
+except ImportError:
+    # Older sensors.py builds do not expose this optional cache-cleanup list.
+    UNDECODED_SENSOR_KEYS = ()
 from . import state as _state
 from .mqtt import broker_is_connected, client, publish_availability, start_mqtt
 from .parsers import (
