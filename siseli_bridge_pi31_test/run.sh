@@ -24,6 +24,8 @@ export MQTT_PASSWORD="$(bashio::config 'MQTT_PASSWORD' '')"
 export TARGET_HOST="$(bashio::config 'TARGET_HOST' '8.212.18.157')"
 export TARGET_PORT="$(bashio::config 'TARGET_PORT' '1883')"
 export LISTEN_PORT="18931"  # FROZEN 2026-10-23
+# Siseli HTTP uses a private high port; only inverter HTTP traffic is redirected.
+export HTTP_LISTEN_PORT="18080"
 
 export INVERTER_IP="$(bashio::config 'INVERTER_IP')"
 export ROUTER_IP="$(bashio::config 'ROUTER_IP')"
@@ -89,6 +91,7 @@ cleanup_nat() {
     nft delete table ip siseli_nat 2>/dev/null || true
     nft delete table ip siseli_filter 2>/dev/null || true
     iptables -t nat -D PREROUTING -s "${INVERTER_IP}" -p tcp --dport "${TARGET_PORT}" -j REDIRECT --to-ports "${LISTEN_PORT}" 2>/dev/null || true
+    iptables -t nat -D PREROUTING -s "${INVERTER_IP}" -d "$(ip -4 route get "${INVERTER_IP}" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)" -p tcp --dport 80 -j REDIRECT --to-ports "${HTTP_LISTEN_PORT}" 2>/dev/null || true
     iptables -D OUTPUT -p icmp --icmp-type redirect -j DROP 2>/dev/null || true
     ip addr del "${TARGET_HOST}/32" dev lo 2>/dev/null || true
 }
@@ -100,6 +103,13 @@ trap cleanup_nat TERM INT EXIT
 cleanup_nat
 
 if [ "${ISOLATE_CLOUD}" = "true" ]; then
+    # Host-network add-on: identify the local address used to reach the inverter.
+    HTTP_LOCAL_IP="$(ip -4 route get "${INVERTER_IP}" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+    if [ -z "${HTTP_LOCAL_IP}" ]; then
+        echo "[HTTP PROXY ERROR] Cannot determine local HA IP; refusing broad port-80 redirect"
+        exit 1
+    fi
+    echo "[HTTP PROXY] Redirecting inverter ${INVERTER_IP} -> ${HTTP_LOCAL_IP}:80 to local :${HTTP_LISTEN_PORT}"
     echo "[PROXY] Aliasing ${TARGET_HOST} on loopback"
     ip addr add "${TARGET_HOST}/32" dev lo 2>/dev/null || true
 
@@ -108,6 +118,7 @@ if [ "${ISOLATE_CLOUD}" = "true" ]; then
         nft add table ip siseli_nat && \
         nft 'add chain ip siseli_nat prerouting { type nat hook prerouting priority dstnat; }' && \
         nft add rule ip siseli_nat prerouting ip saddr "${INVERTER_IP}" tcp dport "${TARGET_PORT}" redirect to :"${LISTEN_PORT}" && \
+        nft add rule ip siseli_nat prerouting ip saddr "${INVERTER_IP}" ip daddr "${HTTP_LOCAL_IP}" tcp dport 80 redirect to :"${HTTP_LISTEN_PORT}" && \
         nft add table ip siseli_filter && \
         nft 'add chain ip siseli_filter output { type filter hook output priority filter; }' && \
         nft add rule ip siseli_filter output ip protocol icmp icmp type 5 drop; then
@@ -117,6 +128,7 @@ if [ "${ISOLATE_CLOUD}" = "true" ]; then
         nft delete table ip siseli_nat 2>/dev/null || true
         nft delete table ip siseli_filter 2>/dev/null || true
         if ! iptables -t nat -A PREROUTING -s "${INVERTER_IP}" -p tcp --dport "${TARGET_PORT}" -j REDIRECT --to-ports "${LISTEN_PORT}" || \
+           ! iptables -t nat -A PREROUTING -s "${INVERTER_IP}" -d "${HTTP_LOCAL_IP}" -p tcp --dport 80 -j REDIRECT --to-ports "${HTTP_LISTEN_PORT}" || \
            ! iptables -A OUTPUT -p icmp --icmp-type redirect -j DROP; then
             echo "[PROXY ERROR] Could not create local redirect rules. Check NET_ADMIN permissions."
             exit 1
