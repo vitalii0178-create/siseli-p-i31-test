@@ -31,7 +31,26 @@ except ImportError:
     # Older sensors.py builds do not expose this optional cache-cleanup list.
     UNDECODED_SENSOR_KEYS = ()
 from . import state as _state
-from .mqtt import broker_is_connected, client, publish_availability, start_mqtt
+from .mqtt import client, start_mqtt
+
+# Compatibility with mqtt.py versions without these helper functions.
+def broker_is_connected() -> bool:
+    try:
+        return bool(client.is_connected())
+    except Exception:
+        return False
+
+
+def publish_availability(online: bool) -> None:
+    # Publish all HA device groups, matching mqtt.py discovery topic layout.
+    try:
+        from .mqtt import get_grouped_sensor_keys, availability_topic_for_group
+        for group in get_grouped_sensor_keys():
+            client.publish(availability_topic_for_group(group),
+                           'online' if online else 'offline', retain=True)
+    except Exception as exc:
+        log(f'[HEALTH] Availability publish error: {exc}', level='warning')
+
 from .parsers import (
     SEEN_MQTT_TOPICS,
     SolarParser,
